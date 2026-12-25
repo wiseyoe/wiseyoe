@@ -1,0 +1,4 @@
+# Source painting used locally by scripts/banner.py (kept out of git to keep the repo light)
+scripts/adam.jpg
+__pycache__/
+*.pyc
