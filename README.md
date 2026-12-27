@@ -1,6 +1,6 @@
-<!-- Banner art: Michelangelo, The Creation of Adam (c. 1512), public domain, via Wikimedia Commons -->
+<!-- Banner art: Vincent van Gogh, The Starry Night (1889), public domain, via Wikimedia Commons -->
 <p>
-  <a href="https://github.com/wiseyoe"><img src="assets/banner.svg" width="100%" alt="Michelangelo's The Creation of Adam drawn in colored ASCII characters: God reaches out to Adam, their fingers almost touching, with a soft golden light between them"></a>
+  <a href="https://github.com/wiseyoe"><img src="assets/banner.svg" width="100%" alt="Vincent van Gogh's The Starry Night rendered in full colored ASCII characters with softly glowing stars and crescent moon"></a>
 </p>
 
 <h1 align="center">Hi 👋, I'm Rafi</h1>
