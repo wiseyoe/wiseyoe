@@ -1,9 +1,7 @@
-"""Draws assets/banner.svg: Michelangelo's The Creation of Adam in luminous ASCII
-floating over Vincent van Gogh's animated The Starry Night sky.
+"""Draws assets/banner.svg: Michelangelo's The Creation of Adam in colored ASCII
+over the original Sistine Chapel fresco plaster background.
 
-Sources (public domain, via Wikimedia Commons):
-- Foreground: Michelangelo, The Creation of Adam (c. 1512), Sistine Chapel.
-- Background: Vincent van Gogh, The Starry Night (1889), MoMA.
+Source: Michelangelo, The Creation of Adam (c. 1512), Sistine Chapel. Public domain, via Wikimedia Commons.
 Run: python scripts/banner.py   (needs numpy, pillow, scipy and internet for the font)
 """
 import base64
@@ -16,26 +14,25 @@ from scipy import ndimage as ndi
 
 from theme import C, font_face, out
 
-ADAM_SRC = Path(__file__).with_name("adam.jpg")
-STARRY_SRC = Path(__file__).with_name("starry_night.jpg")
-
-RAMP = " .,:;i1tfLCG08@"           # sparse -> dense; bright paint gets dense glyphs
-COLS = 248                         # characters per row (full-bleed edge-to-edge)
+SRC = Path(__file__).with_name("adam.jpg")
+RAMP = " .,:;i1tfLCG08@"           # sparse -> dense; bright paint gets the dense glyphs
+COLS = 250                         # characters per row (full-bleed edge-to-edge)
 VW, X0, ART_W = 1000, 0, 1000      # full-width viewBox, zero side margins
-CW = ART_W / COLS                  # cell width (~4.03)
-CH = CW * 1.6                      # cell height (~6.45)
-Y0 = 128                           # leaves room at top for Starry Night's crescent moon & sky swirls
+CW = ART_W / COLS                  # cell width (4.0)
+CH = CW * 1.6                      # cell height (6.4)
+Y0 = 0                             # true edge-to-edge top-to-bottom framing
+PALETTE = 28                       # number of fill colors
 
-# ---- 1. Load & crop Creation of Adam (trim gilded frame border) ----------------------------------
-raw_adam = Image.open(ADAM_SRC).convert("RGB")
-rw, rh = raw_adam.size
-img = raw_adam.crop((int(rw * 0.015), int(rh * 0.022), int(rw * 0.982), int(rh * 0.985)))
+# Trim the tiny gilded architectural border on the outer edges of the Wikimedia scan
+raw = Image.open(SRC).convert("RGB")
+rw, rh = raw.size
+img = raw.crop((int(rw * 0.015), int(rh * 0.022), int(rw * 0.982), int(rh * 0.985)))
 
 ROWS = round(ART_W * img.height / img.width / CH)
 ART_H = ROWS * CH
-VH = round(Y0 + ART_H)             # ~570px cinematic hero canvas
+VH = round(ART_H)                  # exact full-bleed canvas, zero empty top/bottom bars
 
-# Separate Adam & God from the Sistine Chapel plaster background
+# ---- 1. Separate the figures from the Sistine Chapel plaster background --------------------------
 w = 1000
 small = img.resize((w, round(img.height * w / img.width)), Image.LANCZOS)
 a = np.asarray(small, float) / 255
@@ -55,7 +52,9 @@ hands_zone = (
     ((xx > W * 0.365) & (xx < W * 0.50) & (yy > H * 0.36) & (yy < H * 0.55))
     | ((xx > W * 0.28) & (xx <= W * 0.372) & (yy > H * 0.37) & (yy < H * 0.485))
 )
+
 bg_normal = (d1 < 0.145) | (d3 < 0.095) | ((hsv[..., 1] < 0.19) & (hsv[..., 2] > 0.72))
+# Skin highlights are warmer (higher R-G) than plaster; keep hands & fingers sharp
 bg_hands = ((d1 < 0.14) | (d2 < 0.13) | (d3 < 0.085) | ((hsv[..., 1] < 0.18) & (hsv[..., 2] > 0.72))) & (rg_diff < 0.062)
 bg = np.where(hands_zone, bg_hands, bg_normal)
 
@@ -64,12 +63,12 @@ lab, n = ndi.label(bg)
 sizes = ndi.sum(bg, lab, range(n + 1))
 edge = set(lab[0]) | set(lab[-1]) | set(lab[:, 0]) | set(lab[:, -1])
 bg = np.isin(lab, [i for i in range(1, n + 1) if i in edge or sizes[i] > 1600])
-fg = ndi.binary_fill_holes(~bg)
+fg = ndi.binary_fill_holes(~bg)            # God's pale robe is enclosed by figures, so it stays
 lab, n = ndi.label(fg)
 sizes = ndi.sum(fg, lab, range(n + 1))
 fg = np.isin(lab, [i for i in range(1, n + 1) if sizes[i] > fg.size * 0.004])
 
-# High-res split of Adam vs God & exact fingertip midpoint for the divine spark
+# High-res split of Adam vs God & exact fingertip midpoint for the golden spark
 hlab, hn = ndi.label(fg)
 god_hi = np.zeros_like(fg)
 for i in range(1, hn + 1):
@@ -78,6 +77,7 @@ for i in range(1, hn + 1):
         god_hi |= hlab == i
 adam_hi = fg & ~god_hi
 
+# Auto-locate midpoint between Adam's and God's outstretched fingertips
 ay, ax = np.nonzero(adam_hi & (yy > H * 0.39) & (yy < H * 0.52))
 gy_pts, gx_pts = np.nonzero(god_hi & (yy > H * 0.39) & (yy < H * 0.52))
 adam_tip_x = ax.max()
@@ -94,53 +94,32 @@ def to_webp_b64(pil_img, quality=74):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-# ---- 2. Prepare The Starry Night animated sky background -----------------------------------------
-# Frame the top ~73% of Starry Night (all 11 stars, golden crescent moon, central sky swirls,
-# cypress silhouette, rolling hills & church steeple) to fit the hero canvas without distortion.
-raw_starry = Image.open(STARRY_SRC).convert("RGB")
-sw, sh = raw_starry.size
-sky_crop_h = min(sh - int(sh * 0.012), round((sw * 0.986) * VH / VW))
-starry_crop = raw_starry.crop((int(sw * 0.006), int(sh * 0.006), int(sw * 0.992), int(sh * 0.006) + sky_crop_h))
-starry_resized = starry_crop.resize((VW, VH), Image.LANCZOS)
+# ---- 2. Build the full-bleed Sistine Chapel fresco plaster background ----------------------------
+# Keep the authentic plaster & cracks outside the figures; smoothly inpaint behind the figures
+# so drifting figures never reveal dark halos or double edges.
+inpaint_mask = ndi.binary_dilation(fg, iterations=4)
+_, nearest = ndi.distance_transform_edt(inpaint_mask, return_indices=True)
+plaster_filled = a[nearest[0], nearest[1]]
+smooth_fill = np.stack([ndi.gaussian_filter(plaster_filled[..., ch], 8) for ch in range(3)], axis=-1)
+blend = ndi.gaussian_filter(inpaint_mask.astype(float), 3)
+bg_fresco = a * (1 - blend[..., None]) + smooth_fill * blend[..., None]
 
-# Slight atmospheric grading so Starry Night glows vividly yet lets the foreground ASCII shine
-sa = np.asarray(starry_resized, float) / 255
-sa = np.clip((sa ** 1.12) * 0.88, 0, 1)
-starry_webp = to_webp_b64(Image.fromarray((sa * 255).astype(np.uint8)), quality=74)
-
-# Major star & crescent moon coordinates relative to full Starry Night height -> mapped into crop
-crop_frac_y = sky_crop_h / sh
-STARS_FULL = [
-    (0.895, 0.165, 118, 0.0, 0.58),  # Crescent moon
-    (0.348, 0.520, 80, 1.2, 0.50),   # Venus (brightest star)
-    (0.606, 0.088, 64, 2.4, 0.48),   # Upper-right-center star
-    (0.710, 0.224, 56, 0.8, 0.44),   # Mid-right star
-    (0.105, 0.048, 60, 3.1, 0.46),   # Top-left star
-    (0.233, 0.175, 54, 1.9, 0.44),   # Upper-left star
-    (0.343, 0.038, 48, 4.0, 0.40),   # Top-center-left star
-    (0.412, 0.062, 40, 2.8, 0.38),   # Small upper-center star
-    (0.326, 0.326, 42, 0.4, 0.40),   # Inner swirl star
-    (0.130, 0.474, 44, 3.6, 0.40),   # Mid-left star
-    (0.044, 0.452, 34, 1.5, 0.36),   # Far-left star
-]
-star_glows = []
-for fx, fy, rad, delay, op in STARS_FULL:
-    y_norm = (fy - 0.006) / crop_frac_y
-    if 0 <= y_norm <= 1.0:
-        star_glows.append(
-            f'<circle class="st" cx="{fx * VW:.1f}" cy="{y_norm * VH:.1f}" r="{rad}" '
-            f'fill="url(#sg)" opacity="{op:.2f}" style="animation-delay:{delay:.1f}s"/>'
-        )
+# Subtly mood-grade the plaster for dark mode (keeps authentic warm fresco tones & cracks)
+bg_graded = np.clip((bg_fresco ** 1.12) * np.array([0.85, 0.82, 0.77]), 0, 1)
+bg_webp = to_webp_b64(
+    Image.fromarray((bg_graded * 255).astype(np.uint8)).resize((VW, VH), Image.LANCZOS),
+    quality=74,
+)
 
 
 def make_silhouette(mask_hi):
-    """Soft dark navy-black halo backing behind ASCII figures so they pop off Starry Night."""
-    alpha = ndi.gaussian_filter(ndi.binary_dilation(mask_hi, iterations=4).astype(float), 5.5)
-    alpha = np.clip(alpha * 1.22, 0, 1) * 0.86
+    """Soft dark backing behind ASCII figures (moves with them, keeps ASCII crisp on plaster)."""
+    alpha = ndi.gaussian_filter(ndi.binary_dilation(mask_hi, iterations=3).astype(float), 4.5)
+    alpha = np.clip(alpha * 1.18, 0, 1) * 0.85
     rgba = np.zeros((H, W, 4), dtype=np.uint8)
-    rgba[..., 0] = 10
-    rgba[..., 1] = 14
-    rgba[..., 2] = 24
+    rgba[..., 0] = 13
+    rgba[..., 1] = 17
+    rgba[..., 2] = 23
     rgba[..., 3] = (alpha * 255).astype(np.uint8)
     return to_webp_b64(Image.fromarray(rgba, "RGBA").resize((W // 2, H // 2), Image.LANCZOS), quality=75)
 
@@ -148,7 +127,7 @@ def make_silhouette(mask_hi):
 adam_sil_webp = make_silhouette(adam_hi)
 god_sil_webp = make_silhouette(god_hi)
 
-# ---- 3. Sample Creation of Adam into ASCII grid --------------------------------------------------
+# ---- 3. Sample each character cell for full-bleed ASCII ------------------------------------------
 fg_grid = np.asarray(Image.fromarray((fg * 255).astype(np.uint8)).resize((COLS, ROWS), Image.BOX), float) / 255
 ry, rx = np.mgrid[0:ROWS, 0:COLS]
 hands_cells = (rx > COLS * 0.32) & (rx < COLS * 0.48) & (ry > ROWS * 0.39) & (ry < ROWS * 0.52)
@@ -156,14 +135,22 @@ mask = np.where(hands_cells, fg_grid > 0.32, fg_grid > 0.45)
 
 cells = np.asarray(img.resize((COLS, ROWS), Image.BOX), float) / 255
 lum = cells @ [0.2126, 0.7152, 0.0722]
-lum = lum + 0.85 * (lum - ndi.gaussian_filter(lum, 1.5))
+lum = lum + 0.75 * (lum - ndi.gaussian_filter(lum, 1.5))          # unsharp: keeps faces and fingers legible
 lo, hi = np.percentile(lum[mask], [3, 99])
 level = np.clip((lum - lo) / (hi - lo), 0, 1) ** 0.86
 idx = np.where(mask, 1 + np.round(level * (len(RAMP) - 2)).astype(int), 0)
 
-tone = np.full((ROWS, COLS), -1)
-tone[mask] = np.clip((level[mask] * 5).astype(int), 0, 4)
+hsvc = np.asarray(Image.fromarray((cells * 255).astype(np.uint8)).convert("HSV"), float)
+hsvc[..., 1] = np.clip(hsvc[..., 1] * 1.24, 0, 255)
+hsvc[..., 2] = 104 + hsvc[..., 2] * 0.59                          # vibrant paint tones on dark backing
+lifted = Image.fromarray(hsvc.astype(np.uint8), "HSV").convert("RGB")
+fgpix = np.asarray(lifted)[mask][None]
+q = Image.fromarray(fgpix).quantize(PALETTE, method=Image.Quantize.MEDIANCUT)
+pal = np.array(q.getpalette()[: PALETTE * 3]).reshape(-1, 3)
+color = np.full((ROWS, COLS), -1)
+color[mask] = np.asarray(q)[0]
 
+# Split ASCII cells into Adam vs God
 glab, gn = ndi.label(mask)
 god = np.zeros_like(mask)
 for i in range(1, gn + 1):
@@ -173,7 +160,7 @@ for i in range(1, gn + 1):
 
 
 def layer(sel):
-    """Emit one <text> per row with contiguous same-tone <tspan>s (no internal spaces)."""
+    """Emit one <text> per row with contiguous same-color <tspan>s (no internal spaces)."""
     rows = []
     for r in range(ROWS):
         y = Y0 + (r + 1) * CH - CH * 0.22
@@ -183,43 +170,27 @@ def layer(sel):
             if not (sel[r, c] and idx[r, c] > 0):
                 c += 1
                 continue
-            k = tone[r, c]
+            k = color[r, c]
             c0 = c
             chars = []
-            while c < COLS and sel[r, c] and idx[r, c] > 0 and tone[r, c] == k:
+            while c < COLS and sel[r, c] and idx[r, c] > 0 and color[r, c] == k:
                 chars.append(RAMP[idx[r, c]])
                 c += 1
             s = "".join(chars)
             tl = f' textLength="{len(s) * CW:.1f}"' if len(s) > 1 else ""
-            spans.append(f'<tspan class="t{k}" x="{X0 + c0 * CW:.1f}"{tl}>{s}</tspan>')
+            spans.append(f'<tspan class="c{k}" x="{X0 + c0 * CW:.1f}"{tl}>{s}</tspan>')
         if spans:
             rows.append(f'<text y="{y:.1f}">{"".join(spans)}</text>')
     return "".join(rows)
 
 
-# 5 radial tones: warm Van Gogh starlight-gold near the fingertips -> cool moonlight-silver far away
-TONES = [
-    ("#a87b32", "#475973"),
-    ("#d4a24c", "#6f86a6"),
-    ("#f2ca74", "#9fb4d1"),
-    ("#ffe4a3", "#d0def2"),
-    ("#fff8de", "#f4f8ff"),
-]
-grads = "\n".join(
-    f'<radialGradient id="t{i}" gradientUnits="userSpaceOnUse" cx="{gx:.1f}" cy="{gy:.1f}" r="500">'
-    f'<stop offset=".08" stop-color="{near}"/><stop offset="1" stop-color="{far}"/></radialGradient>'
-    for i, (near, far) in enumerate(TONES)
-)
-fills = "".join(f".t{i}{{fill:url(#t{i})}}" for i in range(len(TONES)))
 font = font_face("A", "JetBrains+Mono", 700, RAMP.strip())
-
-svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VW} {VH}" role="img" aria-label="Michelangelo's The Creation of Adam in glowing ASCII floating over Vincent van Gogh's animated The Starry Night sky">
-<!-- Foreground: Michelangelo, The Creation of Adam (c. 1512). Background: Vincent van Gogh, The Starry Night (1889). Public domain, via Wikimedia Commons. Generated by scripts/banner.py -->
+fills = "".join(f".c{k}{{fill:#{r:02x}{g:02x}{b:02x}}}" for k, (r, g, b) in enumerate(pal))
+svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VW} {VH}" role="img" aria-label="The Creation of Adam by Michelangelo, drawn in colored ASCII characters against the Sistine Chapel fresco plaster background">
+<!-- Michelangelo, The Creation of Adam (c. 1512). Public domain, via Wikimedia Commons. Generated by scripts/banner.py -->
 <defs>
-<radialGradient id="sg"><stop stop-color="#fff8d4" stop-opacity=".9"/><stop offset=".35" stop-color="#ffd56b" stop-opacity=".34"/><stop offset="1" stop-color="#ffd56b" stop-opacity="0"/></radialGradient>
-<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="{gx:.1f}" cy="{gy:.1f}" r="145"><stop stop-color="#fffbe6" stop-opacity=".96"/><stop offset=".16" stop-color="#ffd978" stop-opacity=".64"/><stop offset=".5" stop-color="#e39d3b" stop-opacity=".22"/><stop offset="1" stop-color="#e39d3b" stop-opacity="0"/></radialGradient>
-{grads}
-<linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".95"/><stop offset=".65" stop-color="#fff" stop-opacity=".86"/><stop offset=".88" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="{gx:.1f}" cy="{gy:.1f}" r="145"><stop stop-color="#fff9e6" stop-opacity=".95"/><stop offset=".14" stop-color="#ffd98a" stop-opacity=".62"/><stop offset=".48" stop-color="#e3a13f" stop-opacity=".22"/><stop offset="1" stop-color="#e3a13f" stop-opacity="0"/></radialGradient>
+<linearGradient id="dusk" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".96"/><stop offset=".68" stop-color="#fff" stop-opacity=".92"/><stop offset=".9" stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
 <mask id="d"><rect width="{VW}" height="{VH}" fill="url(#dusk)"/></mask>
 <linearGradient id="edgefade" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".88" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
 <mask id="ef"><rect width="{VW}" height="{VH}" fill="url(#edgefade)"/></mask>
@@ -229,31 +200,23 @@ svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VW} {VH}" role="
 {font}
 text{{font:700 7px A,ui-monospace,Consolas,monospace}}
 {fills}
-.sky{{transform-box:view-box;transform-origin:500px {VH / 2:.0f}px;animation:sky 16s ease-in-out infinite}}
-@keyframes sky{{0%,100%{{transform:scale(1.06) translate(0px,0px)}}50%{{transform:scale(1.1) translate(-18px,-8px)}}}}
-.st{{animation:st 5s ease-in-out infinite}}@keyframes st{{50%{{opacity:.1}}}}
-.adam{{animation:adam 7s ease-in-out infinite}}@keyframes adam{{0%,100%{{transform:translate(-6px,5px)}}50%{{transform:translate(0px,-2px)}}}}
-.god{{animation:god 7s ease-in-out infinite}}@keyframes god{{0%,100%{{transform:translate(8px,-4px)}}50%{{transform:translate(0px,3px)}}}}
-.glow{{transform-box:view-box;transform-origin:{gx:.1f}px {gy:.1f}px;opacity:.45;animation:glow 7s ease-in-out infinite}}@keyframes glow{{50%{{opacity:1;transform:scale(1.4)}}}}
-@media (prefers-reduced-motion:reduce){{.sky,.st,.adam,.god,.glow{{animation:none}}}}
+.god{{animation:god 6s ease-in-out infinite}}@keyframes god{{50%{{transform:translateX(-4px)}}}}
+.adam{{animation:adam 6s ease-in-out infinite}}@keyframes adam{{50%{{transform:translateX(2px)}}}}
+.glow{{transform-box:view-box;transform-origin:{gx:.1f}px {gy:.1f}px;opacity:.6;animation:glow 6s ease-in-out infinite}}@keyframes glow{{50%{{opacity:1;transform:scale(1.3)}}}}
+@media (prefers-reduced-motion:reduce){{.god,.adam,.glow{{animation:none}}}}
 </style>
 <path d="M0 14A14 14 0 0 1 14 0H{VW - 14}A14 14 0 0 1 {VW} 14V{VH}H0Z" fill="{C['bg']}"/>
-<g clip-path="url(#r)" mask="url(#d)">
-  <g class="sky">
-    <image width="{VW}" height="{VH}" preserveAspectRatio="none" href="data:image/webp;base64,{starry_webp}"/>
-    {"".join(star_glows)}
-  </g>
-</g>
+<image clip-path="url(#r)" mask="url(#d)" width="{VW}" height="{VH}" preserveAspectRatio="none" href="data:image/webp;base64,{bg_webp}"/>
 <g clip-path="url(#r)" mask="url(#ef)">
-  <g class="adam">
-    <image x="{X0}" y="{Y0}" width="{ART_W}" height="{ART_H:.1f}" preserveAspectRatio="none" href="data:image/webp;base64,{adam_sil_webp}"/>
-    {layer(mask & ~god)}
-  </g>
-  <g class="god">
-    <image x="{X0}" y="{Y0}" width="{ART_W}" height="{ART_H:.1f}" preserveAspectRatio="none" href="data:image/webp;base64,{god_sil_webp}"/>
-    {layer(god)}
-  </g>
-  <circle class="glow" cx="{gx:.1f}" cy="{gy:.1f}" r="145" fill="url(#glow)"/>
+<g class="adam">
+<image x="{X0}" y="{Y0}" width="{ART_W}" height="{ART_H:.1f}" preserveAspectRatio="none" href="data:image/webp;base64,{adam_sil_webp}"/>
+{layer(mask & ~god)}
+</g>
+<g class="god">
+<image x="{X0}" y="{Y0}" width="{ART_W}" height="{ART_H:.1f}" preserveAspectRatio="none" href="data:image/webp;base64,{god_sil_webp}"/>
+{layer(god)}
+</g>
+<circle class="glow" cx="{gx:.1f}" cy="{gy:.1f}" r="145" fill="url(#glow)"/>
 </g>
 </svg>
 '''
